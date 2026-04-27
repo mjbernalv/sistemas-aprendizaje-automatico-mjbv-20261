@@ -1,0 +1,118 @@
+{
+  "Comment": "MyBookstore nightly pipeline MVP",
+  "QueryLanguage": "JSONata",
+  "StartAt": "RunTableIngestion",
+  "States": {
+    "RunTableIngestion": {
+      "Type": "Pass",
+      "Output": {
+        "tables": [
+          { "target_entity": "books", "source_table": "public.books" },
+          { "target_entity": "customers", "source_table": "public.customers" },
+          { "target_entity": "orders", "source_table": "public.orders" },
+          { "target_entity": "order_items", "source_table": "public.order_items" }
+        ]
+      },
+      "Next": "RawMap"
+    },
+    "RawMap": {
+      "Type": "Map",
+      "Items": "{% $states.input.tables %}",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "RunRawJob",
+        "States": {
+          "RunRawJob": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Arguments": {
+              "JobName": "glue_elt_bookstore",
+              "Arguments": {
+                "--source_table": "{% $states.input.source_table %}",
+                "--s3_target_path": "s3://s3-bookstore-raw/bookstore/",
+                "--target_entity": "{% $states.input.target_entity %}"
+              }
+            },
+            "End": true
+          }
+        }
+      },
+      "Next": "RunIndependentCuratedJobs"
+    },
+    "RunIndependentCuratedJobs": {
+      "Type": "Parallel",
+      "Comment": "books and customers have no FK dependencies — curate them in parallel",
+      "Branches": [
+        {
+          "StartAt": "RunCuratedBooks",
+          "States": {
+            "RunCuratedBooks": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Arguments": {
+                "JobName": "glue_curated_bookstore",
+                "Arguments": {
+                  "--target_entity": "books",
+                  "--raw_s3_path": "s3://s3-bookstore-raw/bookstore/",
+                  "--curated_s3_path": "s3://s3-bookstore-curated/bookstore",
+                  "--database_name": "bookstore"
+                }
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "RunCuratedCustomers",
+          "States": {
+            "RunCuratedCustomers": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Arguments": {
+                "JobName": "glue_curated_bookstore",
+                "Arguments": {
+                  "--target_entity": "customers",
+                  "--raw_s3_path": "s3://s3-bookstore-raw/bookstore/",
+                  "--curated_s3_path": "s3://s3-bookstore-curated/bookstore",
+                  "--database_name": "bookstore"
+                }
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "RunCuratedOrders"
+    },
+    "RunCuratedOrders": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Arguments": {
+        "JobName": "glue_curated_bookstore",
+        "Arguments": {
+          "--target_entity": "orders",
+          "--raw_s3_path": "s3://s3-bookstore-raw/bookstore/",
+          "--curated_s3_path": "s3://s3-bookstore-curated/bookstore",
+          "--database_name": "bookstore"
+        }
+      },
+      "Next": "RunCuratedOrderItems"
+    },
+    "RunCuratedOrderItems": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Arguments": {
+        "JobName": "glue_curated_bookstore",
+        "Arguments": {
+          "--target_entity": "order_items",
+          "--raw_s3_path": "s3://s3-bookstore-raw/bookstore/",
+          "--curated_s3_path": "s3://s3-bookstore-curated/bookstore",
+          "--database_name": "bookstore"
+        }
+      },
+      "End": true
+    }
+  }
+}
